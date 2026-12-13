@@ -1,19 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Activity, ArrowDownRight, ArrowRight, ArrowUpRight, BarChart3, BookOpen, Calendar, Camera, Check, CheckCircle2, ChevronDown, Clock, Copy, CreditCard, Disc3, Download, ExternalLink, Eye, EyeOff, FileText, Globe, Image as ImageIcon, KeyRound, LayoutDashboard, Link2, Lock, LogOut, Mail, Menu, Minus, Pause, PenTool, Play, Plus, Save, Shield, ShieldCheck, Square, Target, Trash2, Trophy, Upload, UserPlus, UserRound, Users, Video, Wallet, X, Zap } from 'lucide-react';
+import { Activity, ArrowDownRight, ArrowRight, ArrowUpRight, Award, BarChart3, BookOpen, Calendar, Camera, Check, CheckCircle2, ChevronDown, Clock, Copy, CreditCard, Disc3, Download, ExternalLink, Eye, EyeOff, FileText, Globe, Image as ImageIcon, KeyRound, LayoutDashboard, Link2, Lock, LogOut, Mail, Menu, Minus, Pause, PenTool, Play, Plus, Save, Shield, ShieldCheck, Square, Target, Trash2, Trophy, Upload, UserPlus, UserRound, Users, Video, Wallet, X, Zap } from 'lucide-react';
 import { sb, query, save, patch, upload, fileUrl, signedUrl, date, time, money, fmtClock, errorText, isCore, isAdmin, getPostImages, getCleanPostBody, getYouTubeEmbedUrl, getVimeoEmbedUrl } from './lib.js';
 import { useAuth, Empty, Flash, Modal, useDialog } from './App.jsx';
 import { useTheme } from './ThemeContext.jsx';
 import SquadManager from './SquadManager.jsx';
-const nav = [['overview', 'Overview', LayoutDashboard], ['profile', 'My profile', UserRound], ['posts', 'Stories & gallery', BookOpen], ['strategies', 'Strategies', Target], ['whiteboard', 'Tactics whiteboard', PenTool], ['tournaments', 'Tournaments', Trophy], ['scoring', 'Live scoring', Activity], ['finances', 'Club accounts', Wallet], ['squad', 'Squad selection', ShieldCheck], ['members', 'Members & squad', Users], ['messages', 'Contact inbox', FileText]];
+import TrainingPoints from './TrainingPoints.jsx';
+const nav = [['overview', 'Overview', LayoutDashboard], ['profile', 'My profile', UserRound], ['posts', 'Stories & gallery', BookOpen], ['strategies', 'Strategies', Target], ['whiteboard', 'Tactics whiteboard', PenTool], ['tournaments', 'Tournaments', Trophy], ['points', 'Training points', Award], ['scoring', 'Live scoring', Activity], ['finances', 'Club accounts', Wallet], ['squad', 'Squad selection', ShieldCheck], ['members', 'Members & squad', Users], ['messages', 'Contact inbox', FileText]];
 function useData(table, options = {}, listen = false) { const [data, setData] = useState([]), [loading, setLoading] = useState(true), [version, setVersion] = useState(0); const key = JSON.stringify(options); const reload = useCallback(() => setVersion(n => n + 1), []); useEffect(() => { if (!sb) { setLoading(false); return; } let active = true; query(table, options).then(r => { if (active) setData(r) }).catch(e => console.error(e)).finally(() => active && setLoading(false)); let sub; if (listen) sub = sb.channel('dashboard-' + table + '-' + Math.random()).on('postgres_changes', { schema: 'public', table, event: '*' }, reload).subscribe(); return () => { active = false; if (sub) sb.removeChannel(sub) } }, [table, key, version, listen, reload]); return { data, loading, reload }; }
 const Input = ({ label, children, ...rest }) => <label className="field">{label}{children || <input {...rest} />}</label>;
 const FormButton = ({ busy, children }) => <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'SAVING…' : children} <ArrowUpRight size={16} /></button>;
 function Panel({ title, subtitle, children, action }) { return <section className="dash-panel"><div className="dash-panel-head"><div><h3>{title}</h3>{subtitle && <p>{subtitle}</p>}</div>{action}</div>{children}</section> }
 function Heading({ eyebrow, title, subtitle }) { return <div className="dash-heading"><span className="eyebrow">{eyebrow}</span><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}</div> }
 function useAsync() { const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [ok, setOk] = useState(''); async function run(fn, msg = 'Saved successfully') { setBusy(true); setErr(''); setOk(''); try { await fn(); setOk(msg); return true } catch (e) { setErr(errorText(e)); return false } finally { setBusy(false) } } return { busy, err, ok, run, clear: () => { setErr(''); setOk('') } } }
-export default function Dashboard() { const { profile, user, logout } = useAuth(), { logoSrc } = useTheme(), [search, setSearch] = useSearchParams(); const section = search.get('tab') || 'overview'; const [mobile, setMobile] = useState(false); const core = isCore(profile), admin = isAdmin(profile); const show = tab => setSearch({ tab }); const allowed = nav.filter(([id]) => !['scoring', 'finances', 'squad', 'members', 'messages'].includes(id) || core); const active = allowed.some(([id]) => id === section) ? section : 'overview'; return <section className="dashboard-shell"><aside className={'dash-side ' + (mobile ? 'dash-mobile-open' : '')}><div className="dash-side-top"><img src={logoSrc} alt="Kiducatchis" /><div className="small-eyebrow">CLUB MANAGEMENT</div></div><div className="side-nav">{allowed.map(([id, title, Icon]) => <button key={id} className={active === id ? 'active' : ''} onClick={() => { show(id); setMobile(false) }}><Icon size={18} />{title}</button>)}</div><div className="side-foot"><Link to="/"><ArrowRight size={17} /> Back to website</Link><button onClick={logout}><LogOut size={17} /> Sign out</button></div></aside><div className="dash-content"><div className="dash-topbar"><button className="mobile-dash-toggle" onClick={() => setMobile(!mobile)}><Menu size={20} /> MENU</button><span><ShieldCheck size={16} /> {profile.role.toUpperCase()} ACCESS</span><div className="topbar-right-group"><button type="button" className="topbar-pwd-btn" onClick={() => { show('profile'); setTimeout(() => { const el = document.getElementById('security-panel'); if (el) { el.scrollIntoView({ behavior: 'smooth' }); el.querySelector('input')?.focus(); } }, 100); }} title="Change password"><KeyRound size={14} /><span>Password</span></button><Link to={`/profile/${user.id}`}>{profile.avatar_path ? <img src={fileUrl('club-media', profile.avatar_path)} alt="Profile" /> : <span className="dash-letter">{profile.full_name?.charAt(0) || 'K'}</span>}<b>{profile.full_name}</b></Link></div></div><div className="dash-body">{active === 'overview' && <Overview profile={profile} show={show} />} {active === 'profile' && <MyProfile />}{active === 'posts' && <Posts />}{active === 'strategies' && <Strategies />}{active === 'whiteboard' && <Whiteboard />}{active === 'tournaments' && <TournamentAdmin core={core} />} {active === 'scoring' && core && <Scoring />}{active === 'finances' && core && <Finance />}{active === 'squad' && core && <SquadManager />}{active === 'members' && core && <Members />}{active === 'messages' && core && <Messages />}</div></div></section> }
-function Overview({ profile, show }) { const { data: members } = useData('profiles'), { data: tournaments } = useData('tournaments'), { data: matches } = useData('matches', { order: 'scheduled_at', limit: 80 }, true), { data: posts } = useData('posts', { order: 'created_at', limit: 50 }), { data: strategies } = useData('strategies', { limit: 100 }); const core = isCore(profile); return <><Heading eyebrow="// YOUR CLUB, AT A GLANCE" title={`HELLO, ${profile.full_name.split(' ')[0].toUpperCase()}.`} subtitle="Here's what is happening inside the Kiducatchis club." /><div className="dash-stats"><div><Users /><span>ACTIVE PLAYERS</span><strong>{members.filter(p => p.is_active).length}</strong></div><div><Trophy /><span>TOURNAMENTS</span><strong>{tournaments.length}</strong></div><div><Activity /><span>RECORDED MATCHES</span><strong>{matches.length}</strong></div><div><PenTool /><span>GAME PLANS</span><strong>{strategies.length}</strong></div></div><div className="dash-two"><Panel title="Next up" subtitle="Upcoming and active club matches" action={<button className="inline-button" onClick={() => show('tournaments')}>VIEW ALL <ArrowRight size={15} /></button>}>{matches.filter(m => m.status !== 'completed').sort((a, b) => new Date(a.scheduled_at) - new Date(b.scheduled_at)).slice(0, 4).map(m => <Link key={m.id} to={`/games/${m.id}`} className="dash-list-row"><div><b>Kiducatchis vs {m.opponent}</b><small>{date(m.scheduled_at)} · {m.status}</small></div><ArrowUpRight size={16} /></Link>)}{!matches.some(m => m.status !== 'completed') && <Empty icon={Calendar} title="Nothing on the calendar" />}</Panel><Panel title="Quick actions" subtitle="Get back into the game"><div className="quick-actions"><button onClick={() => show('posts')}><ImageIcon /> Share a club moment <ArrowRight /></button><button onClick={() => show('whiteboard')}><PenTool /> Open tactics board <ArrowRight /></button><button onClick={() => show('strategies')}><Target /> View game plans <ArrowRight /></button><button onClick={() => { show('profile'); setTimeout(() => { const el = document.getElementById('security-panel'); if (el) { el.scrollIntoView({ behavior: 'smooth' }); el.querySelector('input')?.focus(); } }, 100); }}><KeyRound /> Change password & security <ArrowRight /></button>{core && <><button onClick={() => show('scoring')}><Activity /> Score a match <ArrowRight /></button><button onClick={() => show('finances')}><Wallet /> Finance dashboard <ArrowRight /></button></>}</div></Panel></div><Panel title="Recent club updates"><div className="dash-updates">{posts.slice(0, 3).map(p => <div key={p.id}><BookOpen size={17} /><div><b>{p.title}</b><small>{date(p.created_at)}</small></div></div>)}{!posts.length && <Empty title="No club stories yet" />}</div></Panel></> }
+export default function Dashboard() { const { profile, user, logout } = useAuth(), { logoSrc } = useTheme(), [search, setSearch] = useSearchParams(); const section = search.get('tab') || 'overview'; const [mobile, setMobile] = useState(false); const core = isCore(profile), admin = isAdmin(profile); const show = tab => setSearch({ tab }); const allowed = nav.filter(([id]) => !['scoring', 'finances', 'squad', 'members', 'messages'].includes(id) || core); const active = allowed.some(([id]) => id === section) ? section : 'overview'; return <section className="dashboard-shell"><aside className={'dash-side ' + (mobile ? 'dash-mobile-open' : '')}><div className="dash-side-top"><img src={logoSrc} alt="Kiducatchis" /><div className="small-eyebrow">CLUB MANAGEMENT</div></div><div className="side-nav">{allowed.map(([id, title, Icon]) => <button key={id} className={active === id ? 'active' : ''} onClick={() => { show(id); setMobile(false) }}><Icon size={18} />{title}</button>)}</div><div className="side-foot"><Link to="/"><ArrowRight size={17} /> Back to website</Link><button onClick={logout}><LogOut size={17} /> Sign out</button></div></aside><div className="dash-content"><div className="dash-topbar"><button className="mobile-dash-toggle" onClick={() => setMobile(!mobile)}><Menu size={20} /> MENU</button><span><ShieldCheck size={16} /> {profile.role.toUpperCase()} ACCESS</span><div className="topbar-right-group"><button type="button" className="topbar-pwd-btn" onClick={() => { show('profile'); setTimeout(() => { const el = document.getElementById('security-panel'); if (el) { el.scrollIntoView({ behavior: 'smooth' }); el.querySelector('input')?.focus(); } }, 100); }} title="Change password"><KeyRound size={14} /><span>Password</span></button><Link to={`/profile/${user.id}`}>{profile.avatar_path ? <img src={fileUrl('club-media', profile.avatar_path)} alt="Profile" /> : <span className="dash-letter">{profile.full_name?.charAt(0) || 'K'}</span>}<b>{profile.full_name}</b></Link></div></div><div className="dash-body">{active === 'overview' && <Overview profile={profile} show={show} />} {active === 'profile' && <MyProfile />}{active === 'posts' && <Posts />}{active === 'strategies' && <Strategies />}{active === 'whiteboard' && <Whiteboard />}{active === 'tournaments' && <TournamentAdmin core={core} />}{active === 'points' && <TrainingPoints />} {active === 'scoring' && core && <Scoring />}{active === 'finances' && core && <Finance />}{active === 'squad' && core && <SquadManager />}{active === 'members' && core && <Members />}{active === 'messages' && core && <Messages />}</div></div></section> }
+function Overview({ profile, show }) { const { data: members } = useData('profiles'), { data: tournaments } = useData('tournaments'), { data: matches } = useData('matches', { order: 'scheduled_at', limit: 80 }, true), { data: posts } = useData('posts', { order: 'created_at', limit: 50 }), { data: strategies } = useData('strategies', { limit: 100 }); const core = isCore(profile); return <><Heading eyebrow="// YOUR CLUB, AT A GLANCE" title={`HELLO, ${profile.full_name.split(' ')[0].toUpperCase()}.`} subtitle="Here's what is happening inside the Kiducatchis club." /><div className="dash-stats"><div><Users /><span>ACTIVE PLAYERS</span><strong>{members.filter(p => p.is_active).length}</strong></div><div><Trophy /><span>TOURNAMENTS</span><strong>{tournaments.length}</strong></div><div><Activity /><span>RECORDED MATCHES</span><strong>{matches.length}</strong></div><div><PenTool /><span>GAME PLANS</span><strong>{strategies.length}</strong></div></div><div className="dash-two"><Panel title="Next up" subtitle="Upcoming and active club matches" action={<button className="inline-button" onClick={() => show('tournaments')}>VIEW ALL <ArrowRight size={15} /></button>}>{matches.filter(m => m.status !== 'completed').sort((a, b) => new Date(a.scheduled_at) - new Date(b.scheduled_at)).slice(0, 4).map(m => <Link key={m.id} to={`/games/${m.id}`} className="dash-list-row"><div><b>Kiducatchis vs {m.opponent}</b><small>{date(m.scheduled_at)} · {m.status}</small></div><ArrowUpRight size={16} /></Link>)}{!matches.some(m => m.status !== 'completed') && <Empty icon={Calendar} title="Nothing on the calendar" />}</Panel><Panel title="Quick actions" subtitle="Get back into the game"><div className="quick-actions"><button onClick={() => show('posts')}><ImageIcon /> Share a club moment <ArrowRight /></button><button onClick={() => show('whiteboard')}><PenTool /> Open tactics board <ArrowRight /></button><button onClick={() => show('strategies')}><Target /> View game plans <ArrowRight /></button><button onClick={() => show('points')}><Award /> Training points leaderboard <ArrowRight /></button><button onClick={() => { show('profile'); setTimeout(() => { const el = document.getElementById('security-panel'); if (el) { el.scrollIntoView({ behavior: 'smooth' }); el.querySelector('input')?.focus(); } }, 100); }}><KeyRound /> Change password & security <ArrowRight /></button>{core && <><button onClick={() => show('scoring')}><Activity /> Score a match <ArrowRight /></button><button onClick={() => show('finances')}><Wallet /> Finance dashboard <ArrowRight /></button></>}</div></Panel></div><Panel title="Recent club updates"><div className="dash-updates">{posts.slice(0, 3).map(p => <div key={p.id}><BookOpen size={17} /><div><b>{p.title}</b><small>{date(p.created_at)}</small></div></div>)}{!posts.length && <Empty title="No club stories yet" />}</div></Panel></> }
 function MyProfile() {
     const { user, profile, refresh } = useAuth();
     const [form, setForm] = useState({
@@ -1199,6 +1200,72 @@ function Members() {
     const [editing, setEditing] = useState(null);
     const [editForm, setEditForm] = useState({});
     const [guestEmail, setGuestEmail] = useState('');
+    const [memberEmails, setMemberEmails] = useState({});
+    const [emailDraft, setEmailDraft] = useState('');
+    const [initialEditEmail, setInitialEditEmail] = useState('');
+    const [sendEmailInvite, setSendEmailInvite] = useState(false);
+
+    async function callMemberFn(body) {
+        const { data, error } = await sb.functions.invoke('invite-member', { body });
+        if (error) {
+            let msg = error.message;
+            try { const d = await error.context?.json(); msg = d?.error || msg; } catch {}
+            throw Error(msg);
+        }
+        if (!data?.ok) throw Error(data?.error || 'Request could not be completed.');
+        return data;
+    }
+
+    const loadMemberEmails = useCallback(async () => {
+        if (!admin || !sb) return;
+        try {
+            const { data, error } = await sb.functions.invoke('invite-member', {
+                body: { action: 'list_member_emails' }
+            });
+            if (!error && data?.ok && data?.emails) {
+                setMemberEmails(data.emails);
+            }
+        } catch (_) {}
+    }, [admin]);
+
+    useEffect(() => {
+        loadMemberEmails();
+    }, [loadMemberEmails, members]);
+
+    async function applyEmailUpdate(memberId, rawEmail, sendInvite) {
+        const trimmed = rawEmail.trim().toLowerCase();
+        if (!trimmed) throw Error('Enter an email address.');
+        const data = await callMemberFn({
+            action: 'update_email',
+            member_id: memberId,
+            email: trimmed,
+            send_invite: sendInvite
+        });
+        const savedEmail = data.email || trimmed;
+        setMemberEmails(prev => ({ ...prev, [memberId]: savedEmail }));
+        setInitialEditEmail(savedEmail);
+        setEmailDraft(savedEmail);
+        if (memberId === user?.id) {
+            await sb.auth.refreshSession().catch(() => {});
+        }
+        if (data.invite_link) {
+            const target = members.find(m => m.id === memberId);
+            setCreatedInvite({
+                name: target?.full_name || 'Member',
+                email: savedEmail,
+                link: data.invite_link
+            });
+        }
+        return data;
+    }
+
+    async function updateMemberEmail() {
+        const target = members.find(m => m.id === editing);
+        if (!target || target.is_guest) return;
+        await task.run(async () => {
+            await applyEmailUpdate(editing, emailDraft, sendEmailInvite);
+        }, sendEmailInvite ? `Email updated and activation link prepared for ${target.full_name}.` : `Login email updated for ${target.full_name}.`);
+    }
     const task = useAsync();
 
     async function copyInviteLink(link) {
@@ -1416,7 +1483,12 @@ function Members() {
     }
 
     function edit(m) {
+        task.clear();
+        const curEmail = memberEmails[m.id] || '';
         setGuestEmail('');
+        setEmailDraft(curEmail);
+        setInitialEditEmail(curEmail);
+        setSendEmailInvite(false);
         setEditing(m.id);
         setEditForm({
             role: m.role,
@@ -1462,11 +1534,20 @@ function Members() {
             }
             reloadP();
             setEditing(null);
-            setGuestEmail('');
+            task.clear();
+        const curEmail = memberEmails[m.id] || '';
+        setGuestEmail('');
+        setEmailDraft(curEmail);
+        setInitialEditEmail(curEmail);
+        setSendEmailInvite(false);
         }, 'Squad member history preserved and invitation email sent.');
     }
 
     async function update() {
+        const currentMember = members.find(m => m.id === editing);
+        const nextEmail = emailDraft.trim().toLowerCase();
+        const emailChanged = admin && currentMember && !currentMember.is_guest &&
+            Boolean(nextEmail) && nextEmail !== initialEditEmail.toLowerCase();
         await task.run(async () => {
             const { error } = await sb.rpc('admin_update_member', {
                 p_id: editing,
@@ -1489,9 +1570,13 @@ function Members() {
                 await sb.from('profiles').update({ bio: editForm.bio || '' }).eq('id', editing);
             } catch (_) {}
 
+            if (emailChanged) {
+                await applyEmailUpdate(editing, nextEmail, sendEmailInvite);
+            }
+
             reloadP();
             setEditing(null);
-        }, 'Member details updated');
+        }, emailChanged ? 'Member details and email updated' : 'Member details updated');
     }
 
     return <>
@@ -1578,7 +1663,7 @@ function Members() {
                         <div className="mini-avatar">{m.avatar_path ? <img src={fileUrl('club-media', m.avatar_path)} alt="" /> : (m.full_name || 'P').charAt(0)}</div>
                         <div>
                             <b>{m.full_name}</b>
-                            <small>{m.role} · #{m.jersey_number ?? '—'} · {m.position} · {m.is_active ? 'Active' : 'Inactive'} {m.in_squad ? '· In Squad' : ''} {m.is_guest ? '· No login' : '· Login account'}</small>
+                            <small>{m.role} · #{m.jersey_number ?? '—'} · {m.position} · {m.is_active ? 'Active' : 'Inactive'} {m.in_squad ? '· In Squad' : ''} {m.is_guest ? '· No login' : (admin && memberEmails[m.id] ? `· ${memberEmails[m.id]}` : '· Login account')}</small>
                         </div>
                         <div className="item-actions">
                             {admin && !m.is_guest && (
@@ -1618,10 +1703,38 @@ function Members() {
                     <button type="button" className="btn btn-secondary" disabled={task.busy || !guestEmail.trim()} onClick={inviteExistingGuest}>SEND LOGIN INVITATION <UserPlus size={16} /></button>
                 </div>
             ) : admin && (
-                <div style={{ marginTop: 6 }}>
-                    <button type="button" className="btn btn-secondary" style={{ width: '100%' }} disabled={task.busy} onClick={() => resendInvite(members.find(x => x.id === editing))}>
-                        <Mail size={16} /> RESEND ACTIVATION EMAIL / LINK
+                <div className="guest-upgrade">
+                    <h4>Login email</h4>
+                    <p className="small-note">Change the email address used by this member to sign in or receive activation links.</p>
+                    <Input
+                        label="Account email"
+                        type="email"
+                        value={emailDraft}
+                        onChange={e => setEmailDraft(e.target.value)}
+                        placeholder="member@example.com"
+                    />
+                    <label className="checkbox-field" style={{ marginTop: 10 }}>
+                        <input
+                            type="checkbox"
+                            checked={sendEmailInvite}
+                            onChange={e => setSendEmailInvite(e.target.checked)}
+                        />
+                        <span>Also send activation / password link to new email</span>
+                    </label>
+                    <div className="form-grid" style={{ marginTop: 12 }}>
+                        <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ marginTop: 0 }}
+                            disabled={task.busy || !emailDraft.trim()}
+                            onClick={updateMemberEmail}
+                        >
+                            <Mail size={16} /> UPDATE EMAIL
+                        </button>
+                    <button type="button" className="btn btn-secondary" style={{ marginTop: 0 }} disabled={task.busy} onClick={() => resendInvite(members.find(x => x.id === editing))}>
+                        <Mail size={16} /> RESEND LINK
                     </button>
+                    </div>
                 </div>
             )}
             <Flash error={task.err} success={task.ok} />

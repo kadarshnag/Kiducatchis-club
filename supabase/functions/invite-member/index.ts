@@ -12,6 +12,47 @@ const json = (data: unknown, status = 200, origin = '*') => new Response(JSON.st
   },
 });
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const isValidEmail = (email: string) => EMAIL_RE.test(email) && email.length <= 254;
+
+async function listAllAuthUsers(supabase: ReturnType<typeof createClient>) {
+  const users: Array<{ id: string; email?: string }> = [];
+  for (let page = 1; page <= 100; page++) {
+    const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 200 });
+    if (error) throw error;
+    users.push(...data.users);
+    if (data.users.length < 200) break;
+  }
+  return users;
+}
+
+async function sendRecoveryActivation(
+  supabase: ReturnType<typeof createClient>,
+  email: string,
+  appUrl: string
+) {
+  let inviteLink = '';
+  try {
+    const { data: linkRes } = await supabase.auth.admin.generateLink({
+      type: 'recovery',
+      email,
+      options: { redirectTo: `${appUrl}/activate` }
+    });
+    if (linkRes?.properties?.action_link) inviteLink = linkRes.properties.action_link;
+  } catch (_) {}
+
+  let emailErr = '';
+  try {
+    const { error: resetErr } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${appUrl}/activate` });
+    if (resetErr) emailErr = resetErr.message;
+  } catch (e) {
+    emailErr = e instanceof Error ? e.message : 'Email delivery failed';
+  }
+
+  return { inviteLink, emailErr };
+}
+
 Deno.serve(async (req: Request) => {
   const requestOrigin = req.headers.get('origin') || '';
   const configuredAppUrl = (Deno.env.get('APP_URL') || '').replace(/\/$/, '');
@@ -75,6 +116,82 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true, message: 'Member deleted.' }, 200, origin);
     }
 
+    // ACTION: LIST MEMBER EMAILS (ADMIN ONLY)
+    if (body.action === 'list_member_emails') {
+      if (caller.role !== 'admin') return json({ error: 'Only administrators can view member emails.' }, 403, origin);
+      const users = await listAllAuthUsers(supabase);
+      const emails: Record<string, string> = {};
+      for (const u of users) {
+        if (u.id && u.email) emails[u.id] = u.email.toLowerCase();
+      }
+      return json({ ok: true, emails }, 200, origin);
+    }
+
+    // ACTION: UPDATE MEMBER LOGIN EMAIL (ADMIN ONLY)
+    if (body.action === 'update_email') {
+      if (caller.role !== 'admin') return json({ error: 'Only administrators can change member email addresses.' }, 403, origin);
+      const targetId = String(body.member_id || '').trim();
+      const newEmail = String(body.email || '').trim().toLowerCase();
+      const sendInvite = Boolean(body.send_invite);
+
+      if (!targetId) return json({ error: 'Member ID required.' }, 400, origin);
+      if (!isValidEmail(newEmail)) return json({ error: 'Enter a valid email address.' }, 400, origin);
+
+      const { data: targetProfile, error: targetProfErr } = await supabase.from('profiles')
+        .select('id,full_name,is_guest').eq('id', targetId).maybeSingle();
+      if (targetProfErr) throw targetProfErr;
+      if (!targetProfile) return json({ error: 'Member profile not found.' }, 404, origin);
+      if (targetProfile.is_guest) {
+        return json({ error: 'Squad-only players do not have a login email. Use Enable player login instead.' }, 400, origin);
+      }
+
+      const { data: authUserRes, error: authUserErr } = await supabase.auth.admin.getUserById(targetId);
+      if (authUserErr || !authUserRes?.user) {
+        return json({ error: 'Login account not found for this member.' }, 404, origin);
+      }
+
+      const users = await listAllAuthUsers(supabase);
+      const conflict = users.find(u => u.id !== targetId && u.email?.toLowerCase() === newEmail);
+      if (conflict) {
+        return json({ error: 'Another member account is already using this email address.' }, 400, origin);
+      }
+
+      const currentEmail = authUserRes.user.email?.toLowerCase() || '';
+      if (currentEmail !== newEmail) {
+        const { error: updateErr } = await supabase.auth.admin.updateUserById(targetId, {
+          email: newEmail,
+          email_confirm: true
+        });
+        if (updateErr) return json({ error: updateErr.message }, 400, origin);
+
+        await supabase.from('member_email_invites').update({ email: newEmail }).eq('auth_user_id', targetId);
+      }
+
+      let inviteLink = '';
+      let emailErr = '';
+      if (sendInvite) {
+        const res = await sendRecoveryActivation(supabase, newEmail, appUrl);
+        inviteLink = res.inviteLink;
+        emailErr = res.emailErr;
+      }
+
+      const message = sendInvite
+        ? (emailErr
+          ? `Email updated to ${newEmail}. Activation link ready (Email notice: ${emailErr}).`
+          : `Email updated to ${newEmail} and activation email sent.`)
+        : (currentEmail === newEmail
+          ? `Email is already ${newEmail}.`
+          : `Email updated to ${newEmail}.`);
+
+      return json({
+        ok: true,
+        email: newEmail,
+        invite_link: inviteLink || undefined,
+        email_warning: emailErr || undefined,
+        message
+      }, 200, origin);
+    }
+
     // ACTION: RESEND INVITATION / GENERATE ACTIVATION LINK
     if (body.action === 'resend_invite') {
       if (caller.role !== 'admin') return json({ error: 'Only administrators can manage invitations.' }, 403, origin);
@@ -92,23 +209,7 @@ Deno.serve(async (req: Request) => {
       }
       if (!targetEmail) return json({ error: 'Member email address not found.' }, 400, origin);
 
-      let directLink = '';
-      try {
-        const { data: linkRes } = await supabase.auth.admin.generateLink({
-          type: 'recovery',
-          email: targetEmail,
-          options: { redirectTo: `${appUrl}/activate` }
-        });
-        if (linkRes?.properties?.action_link) directLink = linkRes.properties.action_link;
-      } catch (_) {}
-
-      let emailErr = '';
-      try {
-        const { error: resetErr } = await supabase.auth.resetPasswordForEmail(targetEmail, { redirectTo: `${appUrl}/activate` });
-        if (resetErr) emailErr = resetErr.message;
-      } catch (e) {
-        emailErr = e instanceof Error ? e.message : 'Email delivery failed';
-      }
+      const { inviteLink: directLink, emailErr } = await sendRecoveryActivation(supabase, targetEmail, appUrl);
 
       return json({
         ok: true,
@@ -130,7 +231,7 @@ Deno.serve(async (req: Request) => {
     const bio = body.bio ? String(body.bio).trim() : null;
     const inSquad = Boolean(body.in_squad);
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return json({ error: 'Enter a valid email address.' }, 400, origin);
+    if (!isValidEmail(email)) return json({ error: 'Enter a valid email address.' }, 400, origin);
     if (fullName.length < 2 || fullName.length > 120) return json({ error: 'Enter a full name (2–120 characters).' }, 400, origin);
     if (!['player', 'council', 'admin'].includes(role) || !['Handler', 'Cutter', 'Flexible'].includes(position) ||
         (jersey !== null && (!Number.isInteger(jersey) || jersey < 0 || jersey > 999)))
@@ -159,13 +260,8 @@ Deno.serve(async (req: Request) => {
     }
 
     // Check existing users in auth
-    let existing: { id: string; email?: string } | undefined;
-    for (let page = 1; page <= 100; page++) {
-      const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 200 });
-      if (error) throw error;
-      existing = data.users.find(u => u.email?.toLowerCase() === email);
-      if (existing || data.users.length < 200) break;
-    }
+    const existingUsers = await listAllAuthUsers(supabase);
+    const existing = existingUsers.find(u => u.email?.toLowerCase() === email);
 
     if (existing) {
       let { data: current, error: currentError } = await supabase.from('profiles').select('id').eq('id', existing.id).maybeSingle();
@@ -200,23 +296,7 @@ Deno.serve(async (req: Request) => {
 
       await linkGuest(existing.id);
 
-      let inviteLink = '';
-      try {
-        const { data: linkRes } = await supabase.auth.admin.generateLink({
-          type: 'recovery',
-          email,
-          options: { redirectTo: `${appUrl}/activate` }
-        });
-        if (linkRes?.properties?.action_link) inviteLink = linkRes.properties.action_link;
-      } catch (_) {}
-
-      let sendWarn = '';
-      try {
-        const { error: sendError } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${appUrl}/activate` });
-        if (sendError) sendWarn = sendError.message;
-      } catch (e) {
-        sendWarn = e instanceof Error ? e.message : 'Email failed';
-      }
+      const { inviteLink, emailErr: sendWarn } = await sendRecoveryActivation(supabase, email, appUrl);
 
       return json({
         ok: true,
