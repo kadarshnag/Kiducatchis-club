@@ -1,0 +1,18 @@
+{
+  "name": "kiducatchis-whatsapp-bot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.js",
+    "test:logic": "node --test src/logic.test.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.58.0",
+    "@whiskeysockets/baileys": "^6.7.18",
+    "dotenv": "^16.4.7",
+    "node-cron": "^3.0.3",
+    "pino": "^9.6.0",
+    "qrcode-terminal": "^0.12.0"
+  }
+}

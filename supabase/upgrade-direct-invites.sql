@@ -3,6 +3,7 @@
 -- Do NOT rerun schema.sql, which creates initial policies and indexes.
 
 alter table public.profiles drop constraint if exists profiles_id_fkey;
+alter table public.profiles alter column id set default gen_random_uuid();
 alter table public.profiles add column if not exists is_guest boolean not null default false;
 
 -- Email invitations are issued from the server-side Supabase Edge Function only.

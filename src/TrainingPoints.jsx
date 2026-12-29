@@ -11,7 +11,9 @@ import {
     Dumbbell,
     Flame,
     AlertTriangle,
+    History,
     Plus,
+    RefreshCw,
     Search,
     Settings,
     ShieldCheck,
@@ -19,7 +21,7 @@ import {
     Trophy,
     Users
 } from 'lucide-react';
-import { sb, date, errorText, fileUrl, isCore } from './lib.js';
+import { sb, date, time, errorText, fileUrl, isCore } from './lib.js';
 import { Empty, Flash, useAuth, useDialog } from './App.jsx';
 
 const DEFAULT_PROGRAM = {
@@ -167,6 +169,13 @@ export default function TrainingPoints() {
     const [tierFilter, setTierFilter] = useState('all');
     const [expandedPlayer, setExpandedPlayer] = useState(null);
 
+    // WhatsApp vote/unvote audit log (council/admin)
+    const [voteEvents, setVoteEvents] = useState([]);
+    const [voteLogMissing, setVoteLogMissing] = useState(false);
+    const [voteLogPlayer, setVoteLogPlayer] = useState('all');
+    const [voteLogAction, setVoteLogAction] = useState('all');
+    const [recalculating, setRecalculating] = useState(false);
+
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState('');
     const [ok, setOk] = useState('');
@@ -208,12 +217,32 @@ export default function TrainingPoints() {
             setRoster(rRes.data || []);
             setPrograms(progRes.data || []);
             setLogs(logRes.data || []);
+
+            if (core) {
+                const evRes = await sb
+                    .from('whatsapp_vote_events')
+                    .select('*')
+                    .order('created_at', { ascending: false })
+                    .limit(1000);
+                if (evRes.error) {
+                    const msg = `${evRes.error.message || ''}`.toLowerCase();
+                    if (msg.includes('does not exist') || msg.includes('schema cache') || msg.includes('pgrst205') || evRes.error.code === '42P01') {
+                        setVoteLogMissing(true);
+                        setVoteEvents([]);
+                    } else {
+                        console.warn('Could not load WhatsApp vote events:', evRes.error.message);
+                    }
+                } else {
+                    setVoteLogMissing(false);
+                    setVoteEvents(evRes.data || []);
+                }
+            }
         } catch (e) {
             setErr(errorText(e));
         } finally {
             setLoading(false);
         }
-    }, []);
+    }, [core]);
 
     useEffect(() => {
         loadAll();
@@ -221,6 +250,7 @@ export default function TrainingPoints() {
         const ch = sb.channel('training-points-live')
             .on('postgres_changes', { event: '*', schema: 'public', table: 'tournament_point_programs' }, loadAll)
             .on('postgres_changes', { event: '*', schema: 'public', table: 'training_point_logs' }, loadAll)
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'whatsapp_vote_events' }, loadAll)
             .subscribe();
         return () => {
             sb.removeChannel(ch);
@@ -300,6 +330,26 @@ export default function TrainingPoints() {
         () => logs.filter(l => l.tournament_id === tourId),
         [logs, tourId]
     );
+
+    const tourVoteEvents = useMemo(
+        () => voteEvents.filter(ev => ev.tournament_id === tourId),
+        [voteEvents, tourId]
+    );
+
+    const voteLogPlayerOptions = useMemo(() => {
+        const ids = new Set([...rosterIds, ...tourVoteEvents.map(ev => ev.player_id)]);
+        return profiles
+            .filter(p => ids.has(p.id))
+            .sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '', undefined, { sensitivity: 'base' }));
+    }, [profiles, rosterIds, tourVoteEvents]);
+
+    const filteredVoteEvents = useMemo(() => {
+        return tourVoteEvents.filter(ev => {
+            if (voteLogPlayer !== 'all' && ev.player_id !== voteLogPlayer) return false;
+            if (voteLogAction !== 'all' && ev.action !== voteLogAction) return false;
+            return true;
+        });
+    }, [tourVoteEvents, voteLogPlayer, voteLogAction]);
 
     // Build full leaderboard
     const leaderboard = useMemo(() => {
@@ -489,6 +539,39 @@ export default function TrainingPoints() {
             setErr(errorText(e2));
         } finally {
             setBusy(false);
+        }
+    }
+
+    async function recalculateVotes() {
+        if (!core || !tourId || !sb) return;
+        setRecalculating(true);
+        setErr('');
+        setOk('');
+        try {
+            const { data, error } = await sb.rpc('core_recalculate_whatsapp_votes', {
+                p_tournament_id: tourId
+            });
+            if (error) {
+                const msg = `${error.message || ''}`.toLowerCase();
+                if (msg.includes('could not find') || msg.includes('does not exist') || error.code === 'PGRST202' || error.code === '42883') {
+                    throw Error('Run supabase/upgrade-whatsapp-recalc-rpc.sql once in your Supabase SQL Editor to enable manual vote recalculation.');
+                }
+                throw error;
+            }
+            await loadAll();
+            const inserted = Number(data?.inserted) || 0;
+            const updated = Number(data?.updated) || 0;
+            const removed = Number(data?.removed) || 0;
+            const replayed = Number(data?.replayed_unmatched) || 0;
+            setOk(
+                `Recalculated WhatsApp votes for ${currentTournament?.name || 'tournament'}: ` +
+                `${inserted} added, ${updated} updated, ${removed} removed` +
+                (replayed ? `, ${replayed} unmatched option(s) linked.` : '.')
+            );
+        } catch (e2) {
+            setErr(errorText(e2));
+        } finally {
+            setRecalculating(false);
         }
     }
 
@@ -1225,6 +1308,102 @@ export default function TrainingPoints() {
                             )}
                         </section>
                     </div>
+
+                    {/* Council-Only: WhatsApp Vote & Unvote Activity Log */}
+                    {core && (
+                        <section className="dash-panel" style={{ marginTop: 20 }}>
+                            <div className="dash-panel-head">
+                                <div>
+                                    <h3>WhatsApp vote &amp; unvote log</h3>
+                                    <p>
+                                        Live history of every poll selection and deselection for {currentTournament?.name || 'this tournament'}.
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    className="small-btn"
+                                    onClick={recalculateVotes}
+                                    disabled={recalculating || !tourId}
+                                    title="Replay all WhatsApp vote/unvote events and link any pending unmatched votes"
+                                >
+                                    <RefreshCw size={14} />
+                                    {recalculating ? 'RECALCULATING…' : 'RECALCULATE VOTES'}
+                                </button>
+                            </div>
+
+                            {voteLogMissing ? (
+                                <p className="small-note" style={{ lineHeight: 1.6 }}>
+                                    Run <code>supabase/upgrade-whatsapp-vote-history.sql</code> once in your Supabase SQL Editor to enable the WhatsApp vote &amp; unvote history log.
+                                </p>
+                            ) : (
+                                <>
+                                    <div className="tp-lb-filters">
+                                        <select
+                                            aria-label="Filter vote log by player"
+                                            value={voteLogPlayer}
+                                            onChange={e => setVoteLogPlayer(e.target.value)}
+                                        >
+                                            <option value="all">All players ({voteLogPlayerOptions.length})</option>
+                                            {voteLogPlayerOptions.map(p => (
+                                                <option key={p.id} value={p.id}>
+                                                    {p.full_name}
+                                                </option>
+                                            ))}
+                                        </select>
+                                        <select
+                                            aria-label="Filter vote log by action"
+                                            value={voteLogAction}
+                                            onChange={e => setVoteLogAction(e.target.value)}
+                                        >
+                                            <option value="all">All actions (voted &amp; unvoted)</option>
+                                            <option value="voted">Voted only</option>
+                                            <option value="unvoted">Unvoted only</option>
+                                        </select>
+                                    </div>
+
+                                    {!filteredVoteEvents.length ? (
+                                        <Empty
+                                            icon={History}
+                                            title="No vote activity yet"
+                                            text={
+                                                tourVoteEvents.length
+                                                    ? 'No vote or unvote events match the selected player/action filter.'
+                                                    : 'When players check or uncheck options in the WhatsApp poll, each action will show up here live.'
+                                            }
+                                        />
+                                    ) : (
+                                        <div className="tp-log-list" style={{ maxHeight: 420, overflowY: 'auto' }}>
+                                            {filteredVoteEvents.map(ev => {
+                                                const playerName = pMap[ev.player_id]?.full_name || 'Unknown player';
+                                                const catLabel = CATEGORIES.find(c => c.key === ev.category)?.short || ev.category;
+                                                const isVoted = ev.action === 'voted';
+                                                const delta = Number(ev.points_delta) || 0;
+                                                return (
+                                                    <div key={ev.id} className="tp-log-row">
+                                                        <div>
+                                                            <b>
+                                                                {playerName}{' '}
+                                                                <span className={`tp-tier-badge ${isVoted ? 'tone-good' : 'tone-risk'}`} style={{ marginLeft: 4 }}>
+                                                                    {isVoted ? 'VOTED' : 'UNVOTED'}
+                                                                </span>{' '}
+                                                                <span className={delta < 0 ? 'neg' : 'pos'}>
+                                                                    {delta > 0 ? '+' : ''}
+                                                                    {formatPts(delta)} pts
+                                                                </span>
+                                                            </b>
+                                                            <small>
+                                                                {ev.option_label || catLabel} · Poll: {date(ev.poll_date)} · {date(ev.created_at)} at {time(ev.created_at)}
+                                                            </small>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </>
+                            )}
+                        </section>
+                    )}
                 </>
             )}
         </>
