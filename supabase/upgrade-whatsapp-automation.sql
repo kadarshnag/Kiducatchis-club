@@ -1,18 +1,34 @@
 -- Kiducatchis WhatsApp Poll Automation upgrade
 -- Run this ONCE in Supabase SQL Editor after upgrade-training-points.sql.
 
--- 1. Map each club member to their WhatsApp phone number and privacy LID.
-alter table public.profiles
-  add column if not exists whatsapp_phone text,
-  add column if not exists whatsapp_lid text;
+-- 1. Map each club member to their WhatsApp phone number and privacy LID
+--    in a PRIVATE table (never on publicly readable public.profiles).
+create table if not exists public.profile_whatsapp_links (
+  player_id uuid primary key references public.profiles(id) on delete cascade,
+  whatsapp_phone text,
+  whatsapp_lid text,
+  updated_at timestamptz not null default now()
+);
 
-create unique index if not exists idx_profiles_whatsapp_phone
-  on public.profiles (whatsapp_phone)
+create unique index if not exists idx_profile_wa_links_phone
+  on public.profile_whatsapp_links (whatsapp_phone)
   where whatsapp_phone is not null and whatsapp_phone <> '';
 
-create unique index if not exists idx_profiles_whatsapp_lid
-  on public.profiles (whatsapp_lid)
+create unique index if not exists idx_profile_wa_links_lid
+  on public.profile_whatsapp_links (whatsapp_lid)
   where whatsapp_lid is not null and whatsapp_lid <> '';
+
+alter table public.profile_whatsapp_links enable row level security;
+
+revoke all on public.profile_whatsapp_links from anon;
+revoke all on public.profile_whatsapp_links from authenticated;
+grant select on public.profile_whatsapp_links to authenticated;
+grant all on public.profile_whatsapp_links to service_role;
+
+drop policy if exists "core views profile whatsapp links" on public.profile_whatsapp_links;
+create policy "core views profile whatsapp links"
+  on public.profile_whatsapp_links for select to authenticated
+  using (public.is_core());
 
 -- 2. Track every poll sent by the WhatsApp bot (including messageSecret for restart-safe decryption).
 create table if not exists public.whatsapp_polls (

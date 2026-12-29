@@ -60,10 +60,11 @@ begin
       p.id as player_id
     from public.whatsapp_unmatched_votes uv
     join public.whatsapp_polls wp on wp.id = uv.poll_id
-    join public.profiles p on p.is_active = true and (
-      (uv.voter_lid is not null and uv.voter_lid <> '' and p.whatsapp_lid = uv.voter_lid)
-      or (uv.voter_phone is not null and uv.voter_phone <> '' and p.whatsapp_phone = uv.voter_phone)
+    join public.profile_whatsapp_links wl on (
+      (uv.voter_lid is not null and uv.voter_lid <> '' and wl.whatsapp_lid = uv.voter_lid)
+      or (uv.voter_phone is not null and uv.voter_phone <> '' and wl.whatsapp_phone = uv.voter_phone)
     )
+    join public.profiles p on p.id = wl.player_id and p.is_active = true
     where wp.tournament_id = p_tournament_id
   loop
     for v_opt in

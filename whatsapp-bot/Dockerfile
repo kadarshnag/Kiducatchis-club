@@ -4,6 +4,7 @@ WORKDIR /app
 
 # Install production dependencies first for better Docker layer caching
 COPY package.json package-lock.json* ./
+COPY vendor ./vendor
 RUN npm install --omit=dev
 
 # Copy bot source
