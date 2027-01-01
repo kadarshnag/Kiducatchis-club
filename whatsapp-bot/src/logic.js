@@ -241,7 +241,7 @@ export function formatFriendlyLeaderboard(rows, { tournamentName, displayDate })
     '',
     '*━━━━━━━━━━━━━━━━━━*',
     '*_Amazing consistency, team!_*',
-    '_Keep showing up, keep throwing, keep having fun!_ 💪🚀'
+    '_Keep showing up, keep throwing, keep having fun!_ 💪🥏'
   );
 
   return sections.join('\n');

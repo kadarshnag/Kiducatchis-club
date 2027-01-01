@@ -668,10 +668,21 @@ async function startBot() {
         console.error('[pollUpdateMessage]', err);
       }
       if (type !== 'notify') continue;
-      await handleAdminCommand(sock, msg);
+      try {
+        await handleAdminCommand(sock, msg);
+      } catch (err) {
+        console.error('[adminCommand]', err);
+      }
     }
   });
 }
+
+// Baileys' internal socket pipeline (e.g. sendRetryRequest during a message
+// that failed to decrypt) can reject without a handler. Node 24 exits the
+// whole process on that, so keep the bot alive and log it instead.
+process.on('unhandledRejection', err => {
+  console.error('[unhandledRejection]', err);
+});
 
 startBot().catch(err => {
   console.error('[fatal]', err);
